@@ -1,105 +1,97 @@
-# CL Pilates · Agente de atención en n8n
+# Asistente agéntico de mensajería en n8n
 
-Proyecto integrador del curso **AI Automation Avanzado**. Es un sistema multi-agente en n8n que atiende los mensajes de un estudio de pilates (8 camas, de 8 a 13 y de 15 a 21, con clases de yoga y tai chi). Resuelve tres tipos de consulta: **cambios de turno**, **pagos de cuotas** e **interesados nuevos**. Todo lo demás se trata como consulta general.
+Proyecto final integrador del curso **AI Automation Avanzado** (cohorte 2026), de Gerónimo Pinelle.
 
-El proyecto crece módulo a módulo sobre el mismo flujo. Este repositorio tiene las entregas en formato JSON.
+Es un sistema multi-agente en n8n que atiende el bot de Telegram de un estudio de Pilates, yoga y tai chi. Recibe consultas en texto o en notas de voz y resuelve tres tipos de pedido: **cambios de turno**, **pagos de cuotas** e **interesados nuevos**. Todo lo demás se trata como consulta general. Ninguna respuesta se envía sin pasar antes por un supervisor (AI-as-a-Judge), y los casos sensibles quedan en una cola de aprobación humana en Slack.
+
+El proyecto creció módulo a módulo sobre el mismo flujo. La versión final está en `final/`. Las versiones intermedias que se entregaron están en `checkpoints/`.
 
 ## Contenido del repositorio
 
-| Archivo | Qué es |
+| Ruta | Qué es |
 |---|---|
-| `checkpoint1_geronimo_pinelle.json` | Checkpoint 1: agente base con una herramienta y log de observabilidad |
-| `checkpoint4_geronimo_pinelle.json` | Checkpoint 4: Manager con integraciones Gmail, Airtable y Slack |
-| `Worker_CAMBIO_TURNO.json` | Sub-workflow especialista en cambios de turno |
-| `Worker_PAGO_CUOTA.json` | Sub-workflow especialista en pagos de cuotas |
-| `Worker_INTERESADOS.json` | Sub-workflow especialista en interesados nuevos |
-| `Worker_OTRO.json` | Sub-workflow para consultas generales (fallback) |
-| `capturas/` | Evidencia de las credenciales OAuth2 conectadas y del borrador generado |
+| `final/checkpoint11_geronimo_pinelle.json` | Manager: entrada, memoria, router, juez, revisión humana y salida |
+| `final/Worker_CAMBIO_TURNO.json` | Worker de cambios y recuperación de clases |
+| `final/Worker_PAGO_CUOTA.json` | Worker de cuotas, medios de pago y comprobantes |
+| `final/Worker_INTERESADOS.json` | Worker de precios, horarios y clase de prueba |
+| `final/Worker_OTRO.json` | Worker de consultas generales y reclamos |
+| `final/Tool_buscar_reglamento.json` | Búsqueda en el reglamento indexado en LlamaCloud, con documento y página |
+| `final/SUPERVISOR_Judge.json` | Supervisor que puntúa cada respuesta con una rúbrica en JSON |
+| `final/Alertas_error.json` | Error Workflow: avisa en Slack ante cualquier falla |
+| `checkpoints/` | Exports de los checkpoints 1 y 4 |
+| `Capturas/` | Evidencia de cada entrega; `Capturas/11` es la versión final |
+
+## Arquitectura
+
+![Arquitectura](Capturas/11/diagrama_arquitectura.png)
+
+1. **Entrada asincrónica.** El Telegram Trigger responde al instante y `Acuse_recibo` confirma la recepción a la persona mientras el resto del flujo trabaja en segundo plano.
+2. **Control de entrada.** `Crear_trace_id` asigna el identificador de traza y `Control_duplicados` descarta los reenvíos, usando como clave el identificador del chat y el del mensaje. `Tipo_mensaje` acepta audios de hasta 60 s y textos de hasta 1.000 caracteres. El resto recibe un aviso y queda registrado como rechazo.
+3. **Normalización.** Los audios se transcriben con Groq (whisper-large-v3). Texto y audio se unifican en `Limpiar_email`.
+4. **Memoria persistente.** Airtable guarda una fila por persona (Session_ID). Cada 6 mensajes, un resumidor consolida los hechos accionables.
+5. **Router.** Gemini flash-lite a temperatura 0 clasifica la intención y `Contrato_Handoff` arma el paquete para el worker.
+6. **Workers.** Son cuatro sub-workflows. Leen sus pautas en Airtable, consultan el reglamento y citan la página del manual. Si el dato no está documentado, responden "No sé".
+7. **Supervisor.** `SUPERVISOR_Judge` devuelve `exactitud_factual`, `estado_veredicto`, `errores` y `justificacion`:
+   - **ACEPTADO** (5, o 4 en consultas generales y de interesados): la respuesta se envía.
+   - **CORREGIR**: el caso vuelve al worker con la crítica, como máximo dos veces.
+   - **RECHAZADO** (1, reclamos, reintegros o datos de pago): la respuesta se congela y pasa a Slack con los botones Aprobar y Editar.
+8. **Salida y registro.** La respuesta sale por Telegram. `Registrar_Log` escribe una fila en la tabla Logs con el trace_id, el veredicto, la latencia y la intervención humana.
+
+El `trace_id` (`{{ $execution.id }}-{{ $now.toMillis() }}`) viaja por los workers, el juez, los avisos de Slack y las tablas Evaluaciones y Logs. Con ese valor se reconstruye el recorrido completo de cada consulta.
+
+## Criterios de aceptación
+
+| Criterio | Dónde se cumple |
+|---|---|
+| Webhook con respuesta inmediata y proceso asincrónico | Telegram Trigger + `Acuse_recibo` en paralelo |
+| Supervisor obligatorio antes de consolidar | `SUPERVISOR_Judge` en todas las ramas; respuesta y log después del veredicto |
+| Despacho a un canal externo | Telegram para la persona, Slack para el equipo |
+| Arquitectura modular Manager-Worker | 7 sub-workflows con contrato fijo |
+| RAG con citas de metadatos reales y "No sé" | `Tool_buscar_reglamento` devuelve documento, páginas y fragmento; regla de "No sé" en los workers |
+| Reintentos y fallas sin duplicar | `Control_duplicados`, tope de 2 correcciones, salidas de error en Groq, workers y juez |
+| Alertas ante caídas de APIs | `Alertas_error` asignado a los 8 workflows, más `Slack_juez_caido` |
+
+## Instalación
+
+1. Importar los 8 JSON de `final/` en n8n 2.x. Primero los sub-workflows y después el Manager.
+2. Crear las credenciales en el gestor de n8n:
+   - Telegram (token del bot)
+   - Google Gemini (clave de API)
+   - Airtable (OAuth2)
+   - Slack (OAuth2)
+   - Groq (encabezado `Authorization: Bearer`)
+   - LlamaCloud (encabezado `Authorization: Bearer`)
+3. Volver a elegir en cada nodo `Call_*` el sub-workflow que corresponde. También hay que elegir la base y las tablas de Airtable y el canal de Slack.
+4. En la configuración de cada workflow, elegir `Alertas_error` como Error Workflow.
+5. Definir `WEBHOOK_URL` con la URL pública de la instancia, para que Telegram pueda llamar al webhook.
+
+**Tablas de Airtable**
+
+- **Memoria:** Session_ID, Nombre, Fecha de Actualización, Resumen Consolidado, Estado del Caso, Datos Clave, Cant_Mensajes.
+- **Pautas:** Tipo, Datos necesarios, Derivar cuando, Pautas.
+- **Evaluaciones:** Fecha, Session_ID, Intent, Pregunta, Respuesta, Exactitud, Veredicto, Errores, Justificacion, Intento, traceId.
+- **Logs:** traceId, timestamp, Session_ID, workflow, nodeName, intencion, canal, toolOutput, systemPromptSnapshot, confidenceScore, veredicto, intentos, tokens_in, tokens_out, coste_usd, latencia_s, hitl, estado y error_detalle.
+
+## Seguridad
+
+Los JSON no contienen claves: n8n exporta las credenciales solo por nombre. Antes de publicar se hicieron tres cambios en los exports:
+
+- se borraron los datos de prueba fijados (pin data);
+- se reemplazó el identificador de chat de prueba por ceros;
+- se quitó el nombre comercial del estudio de los prompts.
 
 ## Evolución por módulo
 
 | Módulo | Qué se sumó |
 |---|---|
-| 1 · Agente base | AI Agent (Tools Agent) con Gemini a temperatura 0, límite de iteraciones, system prompt modular, una herramienta que lee las pautas de atención y log en Slack |
-| 2 · Multi-agente | Patrón Manager-Worker: un Router clasifica la intención con taxonomía cerrada y un Switch deriva a 4 sub-workflows especialistas. Cada worker devuelve un JSON de contingencia si falla |
-| 3 · Memoria | Memoria persistente en Airtable por cliente (Session_ID), contexto inyectado en el prompt del Router con delimitadores y un Resumidor que consolida la charla cada 6 mensajes |
-| 4 · Integraciones | El canal de entrada pasa a ser una casilla de **Gmail**. Se suman los guardrails de la consigna (IF anti auto-reply, limpieza y validación del payload, Look up antes del Create) y la salida queda como **borrador** para aprobación humana |
-
-## Checkpoint 4 · Cómo funciona
-
-```
-[Gmail Trigger] ──> [If_noreply] ──(auto-reply)──> [Fin - Correo ignorado]
-                        │ (correo real)
-                        ▼
-                 [Limpiar_email] ──> [If_email_valido] ──(inválido)──> [Fin - Email invalido]
-                                            │ (válido)
-                                            ▼
-                                     [Buscar_memoria]  (Look up en Airtable)
-                                       ┌────┴─────┐
-                                   no existe     existe
-                                       ▼            ▼
-                               [Crear_cliente] [contar_mensajes] ──(6 mensajes)──> [Resumidor] ──> [Cargar_resumen]
-                                       └────────────┴──────────────────────────────────────────────────┘
-                                                    ▼
-                                           [Router_Intencion] ──> [Contrato_Handoff] ──> [Switch_Intencion]
-                                                                                              │
-                                     ┌──────────────────┬──────────────────┬─────────────────┤
-                                     ▼                  ▼                  ▼                 ▼
-                               Worker TURNOS      Worker PAGOS     Worker INTERESADOS   Worker OTRO
-                                     └──────────────────┴────────┬─────────┴─────────────────┘
-                                                                 ▼
-                                                       [If_necesita_humano] ──(sí)──> [Preparar_log] ──> [Log_Trazabilidad (Slack)]
-                                                                 │                                              │
-                                                                 ▼                                              │
-                                                          [Respuesta_Chat] <────────────────────────────────────┘
-                                                                 │
-                                                                 ▼
-                                                         [Crear_borrador (Gmail · Create Draft)]
-```
-
-1. **Entrada.** Llega un correo a la casilla de soporte. El correo del remitente funciona como Session_ID.
-2. **Filtro y limpieza.** Se descartan las respuestas automáticas. Después se deja solo remitente, asunto y cuerpo, y se valida que no vengan vacíos.
-3. **Memoria / CRM.** Se busca al cliente en Airtable. Si existe se actualiza su registro y, si no, se crea. Cada 6 mensajes se genera un resumen consolidado.
-4. **Router.** Clasifica la intención con el contexto del cliente inyectado en el prompt.
-5. **Workers.** El especialista consulta sus pautas en Airtable y redacta la respuesta.
-6. **Salida.** Si hubo un error o hace falta una persona, se avisa por Slack. La respuesta queda como borrador en Gmail, dentro del hilo original.
-
-### Dónde se cumple cada criterio de la rúbrica
-
-| Criterio | Dónde se ve en el flujo |
-|---|---|
-| **Conectividad segura (OAuth2)** | Gmail (`Gmail Trigger`, `Crear_borrador`), Airtable (`Buscar_memoria`, `Crear_cliente`, `contar_mensajes`, `Cargar_resumen` y la tool de pautas de los Workers) y Slack (`Log_Trazabilidad`) usan credenciales OAuth2 |
-| **Mínimo privilegio** | Gmail solo lee correos entrantes y crea borradores, nunca envía. Airtable tiene solo los scopes `data.records:read`, `data.records:write` y `schema.bases:read`, con acceso a una única base. Slack solo publica en el canal de operaciones. Cada worker recibe únicamente el mensaje original y el resumen |
-| **Bucle de auto-respuestas** | `If_noreply` (modo OR, sin distinguir mayúsculas): asunto con *Auto-reply*, *Out of office*, *Undeliverable*, *Respuesta automática* o *Fuera de la oficina*, o remitente con *no-reply@*, *noreply* o *no-responder@*. Si se cumple alguna, el flujo termina sin responder |
-| **Error 400 (payload mal formado)** | `Limpiar_email` deja solo los campos necesarios y `If_email_valido` corta si el remitente no tiene "@" o si el cuerpo está vacío |
-| **Error 409 (duplicados)** | `Buscar_memoria` busca por Session_ID antes de escribir: `If_cliente_existe` deriva a `Crear_cliente` (Create) o a `contar_mensajes` (Update) |
-| **Limpieza antes de Slack** | `Preparar_log` arma un payload mínimo (sesión, intención, worker, estado, resumen y el mensaje recortado a 500 caracteres) |
-| **Human-in-the-loop** | `Crear_borrador` usa la operación **Create Draft**: una persona del estudio revisa el borrador, lo edita si hace falta y recién ahí lo envía |
-
-El lienzo tiene notas (sticky notes) que explican cada bloque: recorrido, conectividad, contención, Router, Workers y handoff, Resumidor y Human-in-the-loop.
-
-## Stack
-
-- **n8n** 2.x (self-hosted)
-- **Google Gemini** (`gemini-3.1-flash-lite`, temperatura 0) para el Router, el Resumidor y los Workers. La credencial es una API key guardada en el panel de credenciales de n8n
-- **Gmail** como canal de entrada y salida (borradores)
-- **Airtable** como CRM y memoria de clientes (tabla `Memoria`) y como base de pautas de atención (tabla `Pautas`)
-- **Slack** como canal de operaciones y log de trazabilidad
-
-## Cómo importarlo
-
-1. En n8n, importar primero los 4 `Worker_*.json` (**Workflows → Import from File**).
-2. Importar `checkpoint4_geronimo_pinelle.json`.
-3. Crear y asignar las credenciales: Gmail OAuth2, Airtable OAuth2, Slack OAuth2 y Google Gemini (API key). Los JSON no traen tokens: n8n solo exporta el nombre de cada credencial.
-4. En los nodos `Call_*`, volver a elegir el Worker correspondiente, porque los IDs de workflow cambian al importar.
-5. En los nodos de Airtable, apuntar a una base con las tablas `Memoria` (Session_ID, Nombre, Fecha de Actualización, Resumen Consolidado, Estado del Caso, Datos Clave, Cant_Mensajes) y `Pautas` (Tipo, Datos necesarios, Derivar cuando, Pautas).
-6. Probar con **Test step** en cada nodo antes de activar el flujo.
-
-## Pruebas realizadas
-
-| Prueba | Resultado esperado |
-|---|---|
-| Correo con asunto "Out of office" | Termina en `Fin - Correo ignorado`, sin borrador |
-| Pedido de cambio de turno desde un correo nuevo | Crea el cliente en Airtable y deja un borrador de respuesta en el hilo |
-| Segundo correo del mismo remitente | Va por la rama Update (`contar_mensajes`), sin duplicar el registro |
-| Reclamo por doble cobro de cuota | El worker marca `requiere_humano`, llega el log a Slack y se crea el borrador |
+| 1 · Agente base | AI Agent con Gemini a temperatura 0, system prompt modular, herramienta de pautas y log en Slack |
+| 2 · Multi-agente | Patrón Manager-Worker: un router con taxonomía cerrada y 4 sub-workflows con JSON de contingencia |
+| 3 · Memoria | Memoria persistente en Airtable por Session_ID y un resumidor cada 6 mensajes |
+| 4 · Integraciones | Credenciales OAuth2 (Gmail, Airtable, Slack), guardrails de entrada y salida como borrador |
+| 5 · RAG | Reglamento indexado en LlamaCloud (top_k 3, corte 0,3) y respuesta "No sé" |
+| 6 · Voz | Entrada por Telegram con notas de voz transcritas con Groq |
+| 7 · Diseño | Red de agentes, metas de negocio y plan de despliegue |
+| 8 · Supervisor | `SUPERVISOR_Judge`, reintentos con crítica y escalado a Slack con Aprobar/Editar |
+| 9 · Gobernanza | trace_id, tabla Logs, panel de KPIs y análisis de TCO |
+| 10 · Propuesta comercial | Brochure técnico-comercial con ROI y roadmap |
+| 11 · Final | Texto y audio en un solo flujo, acuse inmediato, idempotencia, Error Workflow, citas con página, supervisor en todas las ramas y salida solo en texto |
