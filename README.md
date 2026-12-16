@@ -10,6 +10,7 @@ El proyecto creció módulo a módulo sobre el mismo flujo. La versión final es
 
 | Ruta | Qué es |
 |---|---|
+| `Pinelle_Geronimo_ProyectoFinal_AI_Experto.pdf` | Informe final (DMSA): arquitectura, auditoría del supervisor, ROI, stack y gobernanza de datos |
 | `final/checkpoint11_geronimo_pinelle.json` | Manager: entrada, memoria, router, juez, revisión humana y salida |
 | `final/Worker_CAMBIO_TURNO.json` | Worker de cambios y recuperación de clases |
 | `final/Worker_PAGO_CUOTA.json` | Worker de cuotas, medios de pago y comprobantes |
