@@ -1,0 +1,209 @@
+{
+  "name": "Tool_buscar_reglamento",
+  "nodes": [
+    {
+      "parameters": {
+        "workflowInputs": {
+          "values": [
+            {
+              "name": "query"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "id": "206ac321-36ec-415c-9ebe-b7e0635d98ee",
+      "name": "When Executed by Another Workflow"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.cloud.llamaindex.ai/api/v1/retrieval/retrieve",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"index_id\": \"dec-r12meurpakmucoi0s83d8tdiqpdt\",\n  \"query\": {{ JSON.stringify($json.query) }},\n  \"top_k\": 3,\n  \"rerank\": { \"enabled\": true, \"top_n\": 3 }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        224,
+        0
+      ],
+      "id": "2c0f7a63-253e-41ea-9d39-b6b4fc0bdc9e",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "eJS5E69jBvUupdJC",
+          "name": "LlamaCloud"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "results",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        448,
+        0
+      ],
+      "id": "ab3d06e3-2f57-4351-9383-e60fe991ba7a",
+      "name": "Separar resultados"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "02b3826a-d4fe-46ba-8985-1e81f3c8a3eb",
+              "leftValue": "={{ $json.rerank_score }}",
+              "rightValue": 0.3,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.3,
+      "position": [
+        672,
+        0
+      ],
+      "id": "648af6cb-ff0a-4cea-ae0f-4fe60b9313d0",
+      "name": "Score_minimo",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "3e26950c-56a7-47fd-9d11-520ca5d417a8",
+              "name": "encontrado",
+              "value": "={{ $('Score_minimo').all().some(i => i.json.content) }}",
+              "type": "boolean"
+            },
+            {
+              "id": "02057f19-d100-453d-911a-ea35edf3ac9c",
+              "name": "fragmentos",
+              "value": "={{ $('Score_minimo').all().filter(i => i.json.content).map(i => ({ texto: i.json.content, relevancia: i.json.rerank_score, documento: 'Reglamento_FAQ_Estudio', paginas: i.json.static_fields.page_range_start === i.json.static_fields.page_range_end ? String(i.json.static_fields.page_range_start) : i.json.static_fields.page_range_start + '-' + i.json.static_fields.page_range_end, fragmento: i.json.static_fields.chunk_index })) }}",
+              "type": "array"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        896,
+        0
+      ],
+      "id": "9dac02f4-3a7b-447f-801f-7000fdaac7f7",
+      "name": "Respuesta",
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "content": "## Tool_buscar_reglamento (RAG)\n- Entrada: query con la pregunta del alumno.\n- **HTTP Request** consulta el índice del reglamento en LlamaCloud con top_k 3 y rerank.\n- **Score_minimo** descarta fragmentos con score menor a 0,3.\n- Salida: encontrado y fragmentos con texto, relevancia y páginas para la cita.",
+        "height": 420,
+        "width": 1120,
+        "color": 5
+      },
+      "id": "803b3406-74f8-414d-b9ad-d734e72b48af",
+      "name": "Nota_RAG",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -64,
+        -240
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When Executed by Another Workflow": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Separar resultados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Separar resultados": {
+      "main": [
+        [
+          {
+            "node": "Score_minimo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score_minimo": {
+      "main": [
+        [
+          {
+            "node": "Respuesta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "9FAXyD5NPIBNYnFo",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "9029ced7-2c10-4fd4-9b4b-f7559da2de19",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp",
+    "instanceId": "4352ee145468a19dd181feb2649de7e97bafdef7cb32f05ebdbd012bd7c00a29"
+  },
+  "nodeGroups": [],
+  "id": "IiChx02PJOQ9tXGV",
+  "tags": []
+}

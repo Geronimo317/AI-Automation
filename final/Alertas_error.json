@@ -1,0 +1,91 @@
+{
+  "name": "Alertas_error",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "id": "926953f3-a7e9-4b2c-93fc-8d3baade2d5b",
+      "name": "Error Trigger"
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0CEUDNJ62Z",
+          "mode": "list",
+          "cachedResultName": "pilates_workers"
+        },
+        "text": "=⚠️ Falla en producción Workflow: {{ $json.workflow.name }}\nNodo: {{ $json.execution.lastNodeExecuted }} \nError: {{ $json.execution.error.message }} Ejecución: {{ $json.execution.id }} \nHora: {{ $now.setZone('America/Argentina/Buenos_Aires').toFormat('dd/MM HH:mm') }} \nAcción: revisar la ejecución y responder a mano a la persona si quedó sin respuesta.",
+        "otherOptions": {}
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        224,
+        0
+      ],
+      "id": "c400ce6a-1745-4130-a0ee-3d6bfdda9a21",
+      "name": "Send a message",
+      "webhookId": "b9816fcd-4ff7-49ba-9699-046ed0902dc2",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "lc3lothaTng3Mcue",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Alertas_error\n- Error Workflow asignado al Manager, al juez, a la herramienta RAG y a los 4 workers.\n- **Error Trigger** se activa ante una falla en producción.\n- **Send a message** avisa en Slack: workflow, nodo, error, ejecución y hora.",
+        "height": 420,
+        "width": 500,
+        "color": 3
+      },
+      "id": "925e5955-cb6d-408a-ad45-5bac1719a586",
+      "name": "Nota_Alertas",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -64,
+        -256
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "a278a864-afea-4986-a436-7bcfaa9611ed",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp",
+    "instanceId": "4352ee145468a19dd181feb2649de7e97bafdef7cb32f05ebdbd012bd7c00a29"
+  },
+  "nodeGroups": [],
+  "id": "9FAXyD5NPIBNYnFo",
+  "tags": []
+}
